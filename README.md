@@ -113,6 +113,12 @@ baud_rate: 230400                     # Serial communication speed (must match R
 device_timeout: 100                   # Command timeout in milliseconds
 ```
 
+### Velocity Command Type
+```yaml
+use_stamped_cmd_vel: false            # false: geometry_msgs/msg/Twist; true: geometry_msgs/msg/TwistStamped
+```
+The driver subscribes to only the selected type on `/cmd_vel`. Configure this to match the publisher; the default preserves existing `Twist` publishers.
+
 ### Robot Physical Parameters ⚠️ **CRITICAL - MEASURE YOUR ROBOT**
 ```yaml
 wheel_radius: 0.051112072             # Wheel radius in meters - MEASURE THIS!
@@ -167,7 +173,7 @@ do_low_level_debug: false             # Enable low-level serial communication lo
 ## ROS2 Topics
 
 ### What Your Robot Listens To
-- **`/cmd_vel`** (geometry_msgs/Twist): Send velocity commands here to move your robot
+- **`/cmd_vel`** (`geometry_msgs/msg/Twist` by default, or `geometry_msgs/msg/TwistStamped` when `use_stamped_cmd_vel: true`): Send velocity commands here to move your robot
 
 ### What Your Robot Publishes
 - **`/odom`** (nav_msgs/Odometry): Robot position and velocity (if `publish_odom: true`)
