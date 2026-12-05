@@ -486,6 +486,7 @@ void RoboClawDriverNode::publish_odometry() {
   odom_msg.pose.covariance[35] = orientation_cov;  // yaw
 
   odom_msg.twist.covariance[0] = velocity_cov;   // vx
+  odom_msg.twist.covariance[7] = velocity_cov;   // vy
   odom_msg.twist.covariance[35] = velocity_cov;  // vyaw
 
   odom_pub_->publish(odom_msg);
