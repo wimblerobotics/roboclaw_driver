@@ -10,6 +10,23 @@ The RoboClaw driver allows you to:
 - **Monitor motor health** including current, temperature, and error status
 - **Integrate with ROS2 navigation** stack for autonomous robot operation
 
+## Supported ROS 2 Distribution
+
+This driver targets **ROS 2 Lyrical** only. Jazzy and older distributions are
+not supported, and the `main` branch is built and tested against Lyrical.
+
+**Using Jazzy on your own fork:** the Lyrical-specific changes are small. The
+CMake target linking (`target_link_libraries` with `rclcpp::rclcpp`,
+`${geometry_msgs_TARGETS}`, `tf2::tf2`, ...) should work on Jazzy as is. Lyrical
+uses the newer `.hpp` spellings of two tf2 headers; Jazzy provides the older
+`.h` ones, so change these includes back to `.h`:
+
+- `include/roboclaw_driver/roboclaw_driver_node.hpp`:
+  `tf2/LinearMath/Quaternion.hpp` and `tf2_ros/transform_broadcaster.hpp`
+- `test/square_demo/square_runner.cpp`: `tf2/LinearMath/Quaternion.hpp`
+
+These Jazzy steps are offered as guidance and are not tested by this project.
+
 ## Hardware Requirements
 
 ### Essential Components

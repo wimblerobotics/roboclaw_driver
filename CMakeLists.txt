@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.16)
 project(roboclaw_driver)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -28,14 +28,14 @@ add_executable(roboclaw_driver_node
 )
 
 # Specify libraries to link a library or executable target against
-ament_target_dependencies(roboclaw_driver_node
-  rclcpp
-  geometry_msgs
-  nav_msgs
-  sensor_msgs
-  tf2
-  tf2_ros
-  tf2_geometry_msgs
+target_link_libraries(roboclaw_driver_node
+  rclcpp::rclcpp
+  ${geometry_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  tf2::tf2
+  tf2_ros::tf2_ros
+  tf2_geometry_msgs::tf2_geometry_msgs
 )
 
 # Add square test executable
@@ -43,12 +43,13 @@ add_executable(
   square_runner_test
   test/square_demo/square_runner.cpp)
 
-ament_target_dependencies(square_runner_test
-  rclcpp
-  geometry_msgs
-  nav_msgs
-  tf2
-  tf2_geometry_msgs)
+target_link_libraries(square_runner_test
+  rclcpp::rclcpp
+  ${geometry_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
+  tf2::tf2
+  tf2_geometry_msgs::tf2_geometry_msgs
+)
 
 # Install targets
 install(TARGETS
