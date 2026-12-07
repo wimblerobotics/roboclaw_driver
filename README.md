@@ -10,6 +10,23 @@ The RoboClaw driver allows you to:
 - **Monitor motor health** including current, temperature, and error status
 - **Integrate with ROS2 navigation** stack for autonomous robot operation
 
+## Supported ROS 2 Distribution
+
+This driver targets **ROS 2 Lyrical** only. Jazzy and older distributions are
+not supported, and the `main` branch is built and tested against Lyrical.
+
+**Using Jazzy on your own fork:** the Lyrical-specific changes are small. The
+CMake target linking (`target_link_libraries` with `rclcpp::rclcpp`,
+`${geometry_msgs_TARGETS}`, `tf2::tf2`, ...) should work on Jazzy as is. Lyrical
+uses the newer `.hpp` spellings of two tf2 headers; Jazzy provides the older
+`.h` ones, so change these includes back to `.h`:
+
+- `include/roboclaw_driver/roboclaw_driver_node.hpp`:
+  `tf2/LinearMath/Quaternion.hpp` and `tf2_ros/transform_broadcaster.hpp`
+- `test/square_demo/square_runner.cpp`: `tf2/LinearMath/Quaternion.hpp`
+
+These Jazzy steps are offered as guidance and are not tested by this project.
+
 ## Hardware Requirements
 
 ### Essential Components
@@ -116,6 +133,12 @@ set_logic_battery_voltage_limits: false  # Set true only if your controller need
 
 When enabled, the driver sets the RoboClaw logic-voltage limits to 0-14 V at startup. Leave this disabled unless your controller requires the override; it can otherwise mask valid logic-voltage warnings.
 
+### Velocity Command Type
+```yaml
+use_stamped_cmd_vel: false            # false: geometry_msgs/msg/Twist; true: geometry_msgs/msg/TwistStamped
+```
+The driver subscribes to only the selected type on `/cmd_vel`. Configure this to match the publisher; the default preserves existing `Twist` publishers.
+
 ### Robot Physical Parameters ⚠️ **CRITICAL - MEASURE YOUR ROBOT**
 ```yaml
 wheel_radius: 0.051112072             # Wheel radius in meters - MEASURE THIS!
@@ -136,6 +159,31 @@ max_linear_velocity: 0.3              # Maximum forward/backward speed (m/s)
 max_angular_velocity: 0.7             # Maximum turning speed (rad/s)
 max_seconds_uncommanded_travel: 0.2   # Safety timeout - motors stop if no new commands
 ```
+
+#### Emergency stop behavior: motors are unpowered, not held
+
+The driver issues an emergency stop when the node shuts down and when a motor
+exceeds its configured current limit. That stop sets both motors to **zero
+duty**, which turns the RoboClaw's speed control off and removes drive power
+immediately.
+
+This is a deliberate choice. The alternative, commanding zero *speed*, keeps
+the RoboClaw's closed-loop control running and actively holding the wheels.
+With no driver node left to supervise it, that has caused wheel oscillation,
+and it keeps pushing current into a motor that has just tripped an
+over-current limit. A driver that runs on many different robots should not
+keep powering motors it no longer controls.
+
+Consequences to plan for:
+
+- **The wheels are not held.** After a stop the robot can roll on a slope or
+  ramp, or be pushed by hand. If your robot must stay put, use mechanical
+  brakes or park it on level ground.
+- **The stop is abrupt rather than ramped.** Drive power is cut at once, so a
+  fast-moving or top-heavy robot may lurch or coast to a stop.
+- Normal driving is unaffected: a `cmd_vel` of zero, and the
+  `max_seconds_uncommanded_travel` timeout, still bring the robot to a
+  controlled stop with the speed controller active.
 
 ### Motor Control (PID Parameters)
 ```yaml
@@ -170,7 +218,7 @@ do_low_level_debug: false             # Enable low-level serial communication lo
 ## ROS2 Topics
 
 ### What Your Robot Listens To
-- **`/cmd_vel`** (geometry_msgs/Twist): Send velocity commands here to move your robot
+- **`/cmd_vel`** (`geometry_msgs/msg/Twist` by default, or `geometry_msgs/msg/TwistStamped` when `use_stamped_cmd_vel: true`): Send velocity commands here to move your robot
 
 ### What Your Robot Publishes
 - **`/odom`** (nav_msgs/Odometry): Robot position and velocity (if `publish_odom: true`)

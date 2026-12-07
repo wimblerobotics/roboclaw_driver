@@ -77,6 +77,8 @@ RoboClawDriverNode::RoboClawDriverNode()
   RCUTILS_LOG_INFO("m2_i: %.6f", m2_i_);
   RCUTILS_LOG_INFO("m2_p: %.6f", m2_p_);
   RCUTILS_LOG_INFO("m2_qpps: %d", m2_qpps_);
+  RCUTILS_LOG_INFO("main_battery_scale: %.6f", main_battery_scale_);
+  RCUTILS_LOG_INFO("main_battery_offset: %.6f", main_battery_offset_);
   RCUTILS_LOG_INFO("max_angular_velocity: %.1f", max_angular_velocity_);
   RCUTILS_LOG_INFO("max_linear_velocity: %.1f", max_linear_velocity_);
   RCUTILS_LOG_INFO("max_seconds_uncommanded_travel: %.3f", max_seconds_uncommanded_travel_);
@@ -87,6 +89,7 @@ RoboClawDriverNode::RoboClawDriverNode()
   RCUTILS_LOG_INFO("publish_tf: %s", publish_tf_ ? "true" : "false");
   RCUTILS_LOG_INFO("set_logic_battery_voltage_limits: %s",
                    set_logic_battery_voltage_limits_ ? "true" : "false");
+  RCUTILS_LOG_INFO("use_stamped_cmd_vel: %s", use_stamped_cmd_vel_ ? "true" : "false");
   RCUTILS_LOG_INFO("status_rate: %.1f", status_rate_);
   RCUTILS_LOG_INFO("wheel_radius: %.3f", wheel_radius_);
   RCUTILS_LOG_INFO("wheel_separation: %.3f", wheel_separation_);
@@ -103,8 +106,15 @@ RoboClawDriverNode::RoboClawDriverNode()
   }
 
   // Initialize ROS2 publishers and subscribers based on configuration
-  cmd_vel_sub_ = this->create_subscription<geometry_msgs::msg::Twist>(
-      "cmd_vel", 1, std::bind(&RoboClawDriverNode::cmd_vel_callback, this, std::placeholders::_1));
+  if (use_stamped_cmd_vel_) {
+    cmd_vel_stamped_sub_ = this->create_subscription<geometry_msgs::msg::TwistStamped>(
+        "cmd_vel", 1,
+        std::bind(&RoboClawDriverNode::cmd_vel_stamped_callback, this, std::placeholders::_1));
+  } else {
+    cmd_vel_sub_ = this->create_subscription<geometry_msgs::msg::Twist>(
+        "cmd_vel", 1,
+        std::bind(&RoboClawDriverNode::cmd_vel_callback, this, std::placeholders::_1));
+  }
 
   // Create publishers conditionally based on configuration
   if (publish_odom_) {
@@ -243,11 +253,18 @@ void RoboClawDriverNode::main_loop() {
  * @param msg Twist message containing linear and angular velocity commands
  */
 void RoboClawDriverNode::cmd_vel_callback(const geometry_msgs::msg::Twist::SharedPtr msg) {
-  static rclcpp::Time time_of_last_cmd_vel = this->get_clock()->now();
+  cache_cmd_vel(*msg);
+}
 
+void RoboClawDriverNode::cmd_vel_stamped_callback(
+    const geometry_msgs::msg::TwistStamped::SharedPtr msg) {
+  cache_cmd_vel(msg->twist);
+}
+
+void RoboClawDriverNode::cache_cmd_vel(const geometry_msgs::msg::Twist& msg) {
   // Thread-safe update of command cache
   std::lock_guard<std::mutex> lock(last_cmd_vel_.mutex);
-  last_cmd_vel_.cmd_vel = *msg;
+  last_cmd_vel_.cmd_vel = msg;
   last_cmd_vel_.sequence_number++;
   last_cmd_vel_.timestamp = this->get_clock()->now();
 }
@@ -365,8 +382,15 @@ void RoboClawDriverNode::read_sensors() {
         CmdReadLogicBatteryVoltage cmd_logic_batt(*roboclaw_,
                                                   roboclaw_state_.logic_battery_voltage);
         cmd_logic_batt.execute();
-        CmdReadMainBatteryVoltage cmd_main_batt(*roboclaw_, roboclaw_state_.main_battery_voltage);
+        float raw_main_battery_voltage = 0.0f;
+        bool main_battery_read_successful = false;
+        CmdReadMainBatteryVoltage cmd_main_batt(*roboclaw_, raw_main_battery_voltage,
+                                                main_battery_read_successful);
         cmd_main_batt.execute();
+        if (main_battery_read_successful) {
+          roboclaw_state_.main_battery_voltage =
+              raw_main_battery_voltage * main_battery_scale_ + main_battery_offset_;
+        }
       } break;
 
       case READ_TEMPERATURES: {
@@ -495,6 +519,7 @@ void RoboClawDriverNode::publish_odometry() {
   odom_msg.pose.covariance[35] = orientation_cov;  // yaw
 
   odom_msg.twist.covariance[0] = velocity_cov;   // vx
+  odom_msg.twist.covariance[7] = velocity_cov;   // vy
   odom_msg.twist.covariance[35] = velocity_cov;  // vyaw
 
   odom_pub_->publish(odom_msg);
@@ -627,6 +652,8 @@ void RoboClawDriverNode::declare_parameters() {
   this->declare_parameter("m2_i", 2.43);
   this->declare_parameter("m2_p", 7.26239);
   this->declare_parameter("m2_qpps", 2437);
+  this->declare_parameter("main_battery_scale", 1.0);
+  this->declare_parameter("main_battery_offset", 0.0);
   this->declare_parameter("max_angular_velocity",
                           0.07);  // Match config file default
   this->declare_parameter("max_linear_velocity",
@@ -640,6 +667,7 @@ void RoboClawDriverNode::declare_parameters() {
   this->declare_parameter("publish_odom", false);  // Match config file default
   this->declare_parameter("publish_tf", false);    // Match config file default
   this->declare_parameter("set_logic_battery_voltage_limits", false);
+  this->declare_parameter("use_stamped_cmd_vel", false);
   this->declare_parameter("status_rate", 10.0);
   this->declare_parameter("wheel_radius",
                           0.051112072);  // Match config file default
@@ -668,6 +696,8 @@ void RoboClawDriverNode::load_parameters() {
   m2_i_ = this->get_parameter_or("m2_i", 2.43);
   m2_p_ = this->get_parameter_or("m2_p", 7.26239);
   m2_qpps_ = this->get_parameter_or("m2_qpps", static_cast<uint32_t>(2437));
+  main_battery_scale_ = this->get_parameter_or("main_battery_scale", 1.0);
+  main_battery_offset_ = this->get_parameter_or("main_battery_offset", 0.0);
   max_angular_velocity_ = this->get_parameter_or("max_angular_velocity", 0.07);
   max_linear_velocity_ = this->get_parameter_or("max_linear_velocity", 0.3);
   max_seconds_uncommanded_travel_ = this->get_parameter_or("max_seconds_uncommanded_travel", 0.2);
@@ -678,6 +708,7 @@ void RoboClawDriverNode::load_parameters() {
   publish_tf_ = this->get_parameter_or("publish_tf", false);
   set_logic_battery_voltage_limits_ =
       this->get_parameter_or("set_logic_battery_voltage_limits", false);
+  use_stamped_cmd_vel_ = this->get_parameter_or("use_stamped_cmd_vel", false);
   status_rate_ = this->get_parameter_or("status_rate", 10.0);
   wheel_radius_ = this->get_parameter_or("wheel_radius", 0.051112072);
   wheel_separation_ = this->get_parameter_or("wheel_separation", 0.3906);

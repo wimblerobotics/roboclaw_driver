@@ -13,12 +13,13 @@
 
 #pragma once
 
-#include <tf2/LinearMath/Quaternion.h>
-#include <tf2_ros/transform_broadcaster.h>
+#include <tf2/LinearMath/Quaternion.hpp>
+#include <tf2_ros/transform_broadcaster.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <geometry_msgs/msg/twist.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 #include <memory>
 #include <mutex>
 #include <nav_msgs/msg/odometry.hpp>
@@ -50,8 +51,10 @@ class RoboClawDriverNode : public rclcpp::Node {
   /** @brief Main control loop executed at fixed frequency */
   void main_loop();
 
-  /** @brief Callback for incoming velocity commands */
+  /** @brief Callbacks for incoming velocity commands */
   void cmd_vel_callback(const geometry_msgs::msg::Twist::SharedPtr msg);
+  void cmd_vel_stamped_callback(const geometry_msgs::msg::TwistStamped::SharedPtr msg);
+  void cache_cmd_vel(const geometry_msgs::msg::Twist& msg);
 
   /** @brief Decode RoboClaw error status bits into human-readable strings */
   void decodeErrorStatus(uint32_t error_status, char* buffer, size_t size) const;
@@ -120,6 +123,8 @@ class RoboClawDriverNode : public rclcpp::Node {
   std::unique_ptr<RoboClaw> roboclaw_;  ///< Interface to RoboClaw motor controller
 
   // ROS2 communication
+  rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr
+      cmd_vel_stamped_sub_;                                         ///< Stamped velocity command subscriber
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr
       cmd_vel_sub_;                                                 ///< Velocity command subscriber
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;  ///< Odometry publisher
@@ -134,6 +139,7 @@ class RoboClawDriverNode : public rclcpp::Node {
   std::string device_name_;  ///< Serial device path (e.g., "/dev/ttyUSB0")
   int32_t baud_rate_;        ///< Serial communication baud rate
   int device_timeout_;       ///< Command timeout in milliseconds
+  bool use_stamped_cmd_vel_{false};
 
   // Publishing rates
   double odometry_rate_;
@@ -174,6 +180,10 @@ class RoboClawDriverNode : public rclcpp::Node {
   // Debug settings
   bool do_debug_;
   bool do_low_level_debug_;
+
+  // Main battery voltage calibration: reported = raw/10.0 * scale + offset
+  double main_battery_scale_{1.0};
+  double main_battery_offset_{0.0};
 
   // State variables
   struct {
