@@ -128,7 +128,10 @@ ros2 topic echo /roboclaw_status
 device_name: "/dev/ttyUSB0"           # Serial device path for RoboClaw
 baud_rate: 230400                     # Serial communication speed (must match RoboClaw setting)
 device_timeout: 100                   # Command timeout in milliseconds
+set_logic_battery_voltage_limits: false  # Set true only if your controller needs the 0-14V logic-voltage override
 ```
+
+When enabled, the driver sets the RoboClaw logic-voltage limits to 0-14 V at startup. Leave this disabled unless your controller requires the override; it can otherwise mask valid logic-voltage warnings.
 
 ### Velocity Command Type
 ```yaml
@@ -156,6 +159,31 @@ max_linear_velocity: 0.3              # Maximum forward/backward speed (m/s)
 max_angular_velocity: 0.7             # Maximum turning speed (rad/s)
 max_seconds_uncommanded_travel: 0.2   # Safety timeout - motors stop if no new commands
 ```
+
+#### Emergency stop behavior: motors are unpowered, not held
+
+The driver issues an emergency stop when the node shuts down and when a motor
+exceeds its configured current limit. That stop sets both motors to **zero
+duty**, which turns the RoboClaw's speed control off and removes drive power
+immediately.
+
+This is a deliberate choice. The alternative, commanding zero *speed*, keeps
+the RoboClaw's closed-loop control running and actively holding the wheels.
+With no driver node left to supervise it, that has caused wheel oscillation,
+and it keeps pushing current into a motor that has just tripped an
+over-current limit. A driver that runs on many different robots should not
+keep powering motors it no longer controls.
+
+Consequences to plan for:
+
+- **The wheels are not held.** After a stop the robot can roll on a slope or
+  ramp, or be pushed by hand. If your robot must stay put, use mechanical
+  brakes or park it on level ground.
+- **The stop is abrupt rather than ramped.** Drive power is cut at once, so a
+  fast-moving or top-heavy robot may lurch or coast to a stop.
+- Normal driving is unaffected: a `cmd_vel` of zero, and the
+  `max_seconds_uncommanded_travel` timeout, still bring the robot to a
+  controlled stop with the speed controller active.
 
 ### Motor Control (PID Parameters)
 ```yaml

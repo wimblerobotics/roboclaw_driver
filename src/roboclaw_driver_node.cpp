@@ -25,6 +25,7 @@
 #include "roboclaw_driver/roboclaw_cmd_read_status.h"
 #include "roboclaw_driver/roboclaw_cmd_read_temperature.h"
 #include "roboclaw_driver/roboclaw_cmd_set_encoder_value.h"
+#include "roboclaw_driver/roboclaw_cmd_set_logic_battery_voltages.h"
 #include "roboclaw_driver/roboclaw_cmd_set_pid.h"
 
 using namespace std::chrono_literals;
@@ -86,6 +87,8 @@ RoboClawDriverNode::RoboClawDriverNode()
   RCUTILS_LOG_INFO("publish_joint_states: %s", publish_joint_states_ ? "true" : "false");
   RCUTILS_LOG_INFO("publish_odom: %s", publish_odom_ ? "true" : "false");
   RCUTILS_LOG_INFO("publish_tf: %s", publish_tf_ ? "true" : "false");
+  RCUTILS_LOG_INFO("set_logic_battery_voltage_limits: %s",
+                   set_logic_battery_voltage_limits_ ? "true" : "false");
   RCUTILS_LOG_INFO("use_stamped_cmd_vel: %s", use_stamped_cmd_vel_ ? "true" : "false");
   RCUTILS_LOG_INFO("status_rate: %.1f", status_rate_);
   RCUTILS_LOG_INFO("wheel_radius: %.3f", wheel_radius_);
@@ -183,6 +186,12 @@ bool RoboClawDriverNode::initialize_roboclaw() {
   command_m1_pid.execute();
   CmdSetPid command_m2_pid(*roboclaw_, RoboClaw::kM2, m2_p_, m2_i_, m2_d_, m2_qpps_);
   command_m2_pid.execute();
+
+  if (set_logic_battery_voltage_limits_) {
+    CmdSetLogicBatteryVoltages cmd_logic_voltages(*roboclaw_, 0, 140);
+    cmd_logic_voltages.execute();
+    RCUTILS_LOG_INFO("Set logic battery voltage limits: min=0.0V, max=14.0V");
+  }
 
   // Reset encoder counts to establish known starting position
   CmdSetEncoderValue m1(*roboclaw_, RoboClaw::kM1, 0);
@@ -598,6 +607,20 @@ void RoboClawDriverNode::publish_status() {
   // RCUTILS_LOG_INFO( "RoboClaw Status: %s",
   // json_status.c_str());
   status_pub_->publish(std_msgs::msg::String().set__data(json_status));
+
+  // Log warnings for non-zero error status (visible without do_debug)
+  // E-Stop alone (0x01) is configurable and may not indicate a real problem
+  uint32_t status_excluding_estop =
+      roboclaw_state_.error_status &
+      ~static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_ESTOP);
+  if (status_excluding_estop != 0) {
+    RCUTILS_LOG_WARN("RoboClaw ERROR: 0x%08X [%s] currents: M1=%.2fA M2=%.2fA",
+                     roboclaw_state_.error_status, decoded_error_status,
+                     roboclaw_state_.motorCurrents.m1Current,
+                     roboclaw_state_.motorCurrents.m2Current);
+  } else if (roboclaw_state_.error_status != 0) {
+    RCUTILS_LOG_INFO_ONCE("RoboClaw E-Stop bit set (0x01) - configurable, not necessarily an error");
+  }
 }
 
 double RoboClawDriverNode::normalize_angle(double angle) {
@@ -643,6 +666,7 @@ void RoboClawDriverNode::declare_parameters() {
                           false);                  // Match config file default
   this->declare_parameter("publish_odom", false);  // Match config file default
   this->declare_parameter("publish_tf", false);    // Match config file default
+  this->declare_parameter("set_logic_battery_voltage_limits", false);
   this->declare_parameter("use_stamped_cmd_vel", false);
   this->declare_parameter("status_rate", 10.0);
   this->declare_parameter("wheel_radius",
@@ -682,6 +706,8 @@ void RoboClawDriverNode::load_parameters() {
   publish_joint_states_ = this->get_parameter_or("publish_joint_states", false);
   publish_odom_ = this->get_parameter_or("publish_odom", false);
   publish_tf_ = this->get_parameter_or("publish_tf", false);
+  set_logic_battery_voltage_limits_ =
+      this->get_parameter_or("set_logic_battery_voltage_limits", false);
   use_stamped_cmd_vel_ = this->get_parameter_or("use_stamped_cmd_vel", false);
   status_rate_ = this->get_parameter_or("status_rate", 10.0);
   wheel_radius_ = this->get_parameter_or("wheel_radius", 0.051112072);
@@ -775,62 +801,60 @@ void RoboClawDriverNode::decodeErrorStatus(uint32_t error_status, char* buffer, 
     }
   };
 
-  // Check error flags (bits 0-15)
+  // Check error flags (bits 0-13) per Command 90 - Read Status
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_ESTOP))
-    append_error("ERROR_ESTOP");
+    append_error("E-Stop");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_TEMP))
-    append_error("ERROR_TEMP");
+    append_error("Temperature Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_TEMP2))
-    append_error("ERROR_TEMP2");
+    append_error("Temperature 2 Error");
+  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_MBATHIGH))
+    append_error("Main Voltage High Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_LBATHIGH))
-    append_error("ERROR_LBATHIGH");
+    append_error("Logic Voltage High Error(?)");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_LBATLOW))
-    append_error("ERROR_LBATLOW");
+    append_error("Logic Voltage Low Error(?)");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_FAULTM1))
-    append_error("ERROR_FAULTM1");
+    append_error("M1 Driver Fault");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_FAULTM2))
-    append_error("ERROR_FAULTM2");
+    append_error("M2 Driver Fault");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_SPEED1))
-    append_error("ERROR_SPEED1");
+    append_error("M1 Speed Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_SPEED2))
-    append_error("ERROR_SPEED2");
+    append_error("M2 Speed Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_POS1))
-    append_error("ERROR_POS1");
+    append_error("M1 Position Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_POS2))
-    append_error("ERROR_POS2");
+    append_error("M2 Position Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_CURRENTM1))
-    append_error("ERROR_CURRENTM1");
+    append_error("M1 Current Error");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::ERROR_CURRENTM2))
-    append_error("ERROR_CURRENTM2");
+    append_error("M2 Current Error");
 
-  // Check warning flags (bits 16-31)
+  // Check warning flags (bits 16-25)
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_OVERCURRENTM1))
-    append_error("WARN_OVERCURRENTM1");
+    append_error("M1 Over Current Warning");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_OVERCURRENTM2))
-    append_error("WARN_OVERCURRENTM2");
+    append_error("M2 Over Current Warning");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_MBATHIGH))
-    append_error("WARN_MBATHIGH");
+    append_error("Main Voltage High Warning");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_MBATLOW))
-    append_error("WARN_MBATLOW");
+    append_error("Main Voltage Low Warning");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_TEMP))
-    append_error("WARN_TEMP");
+    append_error("Temperature Warning");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_TEMP2))
-    append_error("WARN_TEMP2");
+    append_error("Temperature 2 Warning");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_S4))
-    append_error("WARN_S4");
+    append_error("S4 Signal Triggered");
   if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_S5))
-    append_error("WARN_S5");
-  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_CAN))
-    append_error("WARN_CAN");
-  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_BOOT))
-    append_error("WARN_BOOT");
-  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_OVERREGENM1))
-    append_error("WARN_OVERREGENM1");
-  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_OVERREGENM2))
-    append_error("WARN_OVERREGENM2");
+    append_error("S5 Signal Triggered");
+  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_SPEED_ERROR_LIMIT))
+    append_error("Speed Error Limit Warning");
+  if (error_status & static_cast<uint32_t>(RoboClaw::RoboClawError::WARN_POS_ERROR_LIMIT))
+    append_error("Position Error Limit Warning");
 
   // Report any unknown bits
-  uint32_t known_errors = 0xF000EFFF;  // All defined error and warning bits
+  uint32_t known_errors = 0x03FF3FFF;  // All defined error and warning bits per manual
   uint32_t unknown_errors = error_status & ~known_errors;
   if (unknown_errors != 0) {
     if (current_len < size - 1 && !first) {
