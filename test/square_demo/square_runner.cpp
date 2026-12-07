@@ -2,7 +2,7 @@
 // Copyright 2025 Wimblerobotics
 // https://github.com/wimblerobotics/ros2_roboclaw_driver
 
-#include <tf2/LinearMath/Quaternion.h>
+#include <tf2/LinearMath/Quaternion.hpp>
 
 #include <chrono>
 #include <cmath>
